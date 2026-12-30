@@ -1,0 +1,409 @@
+import json
+import re
+from typing import Any, Dict, List, Optional
+
+import httpx
+
+from app.config import settings
+
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+
+def is_groq_configured() -> bool:
+    return bool(settings.GROQ_API_KEY and settings.GROQ_API_KEY.strip())
+
+
+def _call_groq(
+    messages: List[Dict[str, str]],
+    temperature: float = 0.3,
+    json_mode: bool = False,
+    max_tokens: int = 1800,
+) -> Dict[str, Any]:
+    if not is_groq_configured():
+        return {"ok": False, "error": "GROQ_API_KEY is not configured in environment."}
+
+    headers = {
+        "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
+        "Content-Type": "application/json",
+    }
+    payload: Dict[str, Any] = {
+        "model": settings.GROQ_MODEL,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
+    try:
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(GROQ_API_URL, headers=headers, json=payload)
+            if resp.status_code != 200:
+                return {"ok": False, "error": f"Groq API error {resp.status_code}: {resp.text[:300]}"}
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"]
+            return {"ok": True, "content": content, "usage": data.get("usage", {})}
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:300]}
+
+
+def _safe_json_loads(text: str) -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads(text)
+    except Exception:
+        m = re.search(r"\{.*\}", text, re.S)
+        if m:
+            try:
+                return json.loads(m.group(0))
+            except Exception:
+                return None
+    return None
+
+
+def analyze_website_with_ai(url: str, scraped: Dict[str, Any]) -> Dict[str, Any]:
+    """Analyze a website's products, services, target market, competitors, and positioning."""
+    domain = scraped.get("domain") or url
+    company_name = scraped.get("og_site_name") or (scraped.get("title", "").split("|")[0].split("-")[0].strip()) or domain
+
+    if is_groq_configured():
+        prompt = f"""Analyze this business website and return strictly valid JSON with keys:
+- company_name (string)
+- summary (2-3 sentence executive summary of the business)
+- products_services (array of 3-6 specific products or services)
+- target_market (object with keys: primary_segments (array), geography (string), company_size (string), buyer_personas (array))
+- competitors (array of 3-5 likely competitor names or domains)
+- positioning (string describing market positioning)
+- value_proposition (string describing core ROI/value prop)
+- keywords (array of 6-10 B2B search keywords to find their ideal customers)
+
+Website URL: {url}
+Title: {scraped.get('title', '')}
+Meta Description: {scraped.get('meta_description', '')}
+Headings: {json.dumps(scraped.get('headings', []))}
+Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
+"""
+        res = _call_groq(
+            [
+                {"role": "system", "content": "You are a senior B2B SaaS growth strategist and market researcher. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+        )
+        if res["ok"]:
+            parsed = _safe_json_loads(res["content"])
+            if parsed:
+                parsed["ai_provider"] = "groq"
+                parsed["groq_configured"] = True
+                return parsed
+
+    # Deterministic extraction from real scraped HTML when GROQ_API_KEY is not configured
+    headings = scraped.get("headings") or []
+    meta_desc = scraped.get("meta_description") or ""
+    words = re.findall(r"\b[a-zA-Z]{4,}\b", f"{scraped.get('title', '')} {meta_desc} {' '.join(headings[:6])}")
+    stop = {"with", "that", "this", "from", "your", "their", "have", "will", "more", "about", "home", "page", "free", "best"}
+    keywords = []
+    for w in words:
+        lw = w.lower()
+        if lw not in stop and lw not in keywords:
+            keywords.append(lw)
+        if len(keywords) >= 8:
+            break
+
+    summary = meta_desc or (
+        f"Live website metadata extracted from {domain}."
+        if scraped.get("reachable")
+        else f"Website {domain} could not be fetched directly ({scraped.get('error', 'unreachable')}). Configure GROQ_API_KEY for deep AI analysis."
+    )
+
+    return {
+        "company_name": company_name[:120],
+        "summary": summary,
+        "products_services": headings[:5] if headings else [f"Core offering on {domain}"],
+        "target_market": {
+            "primary_segments": ["B2B Companies", "Mid-Market & SMB Teams"],
+            "geography": "Global",
+            "company_size": "10-250 employees",
+            "buyer_personas": ["Founder / CEO", "Head of Growth", "VP of Sales"],
+        },
+        "competitors": [],
+        "positioning": f"Extracted from live page signals on {domain}. Add GROQ_API_KEY in .env for full LLM competitor & positioning intelligence.",
+        "value_proposition": meta_desc or (headings[0] if headings else f"Solutions provided by {company_name}"),
+        "keywords": keywords or [domain.split(".")[0]],
+        "ai_provider": "html_extractor",
+        "groq_configured": False,
+    }
+
+
+def generate_icp_with_ai(
+    business_summary: str,
+    products_services: List[str],
+    target_hint: str = "",
+    geography_hint: str = "",
+) -> Dict[str, Any]:
+    if is_groq_configured():
+        prompt = f"""Generate a detailed B2B Ideal Customer Profile (ICP) in strictly valid JSON with keys:
+- title (string, concise ICP name)
+- industries (array of 4-6 target industries)
+- business_categories (array of 4-6 Google Places / directory search categories)
+- locations (array of 3-5 target regions or cities)
+- company_sizes (array of 2-3 headcount bands e.g. "11-50", "51-200")
+- decision_makers (array of 4-6 job titles)
+- pain_points (array of 4-5 specific buyer pain points)
+- buying_signals (array of 4-5 observable buying triggers)
+- keywords (array of 6-8 search keywords)
+- messaging_angles (array of 3-4 outbound value angles)
+
+Business Summary: {business_summary}
+Products/Services: {json.dumps(products_services)}
+Target Hint: {target_hint}
+Geography Hint: {geography_hint}
+"""
+        res = _call_groq(
+            [
+                {"role": "system", "content": "You are an expert B2B outbound strategist. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+        )
+        if res["ok"]:
+            parsed = _safe_json_loads(res["content"])
+            if parsed:
+                parsed["ai_provider"] = "groq"
+                return parsed
+
+    locs = [x.strip() for x in geography_hint.split(",") if x.strip()] if geography_hint else ["United States", "United Kingdom", "India"]
+    return {
+        "title": f"Primary B2B ICP ({target_hint[:40] if target_hint else 'Core Buyers'})",
+        "industries": ["Software & SaaS", "Digital Agencies", "Professional Services", "E-commerce"],
+        "business_categories": ["Software Company", "Marketing Agency", "Business Consultant", "IT Services"],
+        "locations": locs,
+        "company_sizes": ["11-50 employees", "51-200 employees"],
+        "decision_makers": ["Founder / CEO", "VP of Sales", "Head of Marketing", "Operations Director"],
+        "pain_points": [
+            "Inconsistent outbound pipeline and high cost per qualified meeting",
+            "Manual prospect research consuming team hours",
+            "Low reply rates from generic cold outreach templates",
+        ],
+        "buying_signals": [
+            "Hiring sales or growth roles",
+            "Recently launched new product or service line",
+            "Active paid ads or content marketing presence",
+        ],
+        "keywords": products_services[:5] if products_services else ["b2b", "growth", "agency", "software"],
+        "messaging_angles": [
+            "Reduce customer acquisition cost with targeted automation",
+            "Book qualified demos faster without expanding headcount",
+        ],
+        "ai_provider": "structured_fallback",
+    }
+
+
+def score_lead_with_ai(lead: Dict[str, Any], icp: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Score a lead from 0 to 100 with transparent reasons."""
+    if is_groq_configured():
+        prompt = f"""Score this B2B lead from 0 to 100 based on data completeness, reachability, and ICP fit.
+Return strictly valid JSON with keys:
+- score (integer 0-100)
+- reasons (array of 3-5 concise bullet strings explaining the score)
+
+Lead: {json.dumps(lead)}
+ICP: {json.dumps(icp or {})}
+"""
+        res = _call_groq(
+            [
+                {"role": "system", "content": "You are a B2B lead qualification analyst. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+            max_tokens=500,
+        )
+        if res["ok"]:
+            parsed = _safe_json_loads(res["content"])
+            if parsed and isinstance(parsed.get("score"), (int, float)):
+                return {
+                    "score": max(0, min(100, int(parsed["score"]))),
+                    "reasons": parsed.get("reasons", []),
+                    "ai_provider": "groq",
+                }
+
+    # Deterministic real-data scoring rubric
+    score = 20
+    reasons: List[str] = []
+    if lead.get("website"):
+        score += 15
+        reasons.append("Active business website available (+15)")
+    else:
+        reasons.append("Missing business website (0)")
+
+    if lead.get("email"):
+        score += 20
+        reasons.append("Direct public email found (+20)")
+        if lead.get("email_verified") == "verified":
+            score += 10
+            reasons.append("Email deliverability verified (+10)")
+    else:
+        reasons.append("No public email yet — enrichment recommended")
+
+    if lead.get("phone") or lead.get("whatsapp_number"):
+        score += 10
+        reasons.append("Direct phone/WhatsApp number available (+10)")
+
+    if lead.get("decision_maker_name") or lead.get("decision_maker_role"):
+        score += 10
+        reasons.append("Decision-maker identified (+10)")
+
+    if icp:
+        icp_industries = [i.lower() for i in (icp.get("industries") or [])]
+        lead_ind = (lead.get("industry") or lead.get("business_category") or "").lower()
+        if lead_ind and any(ind in lead_ind or lead_ind in ind for ind in icp_industries):
+            score += 15
+            reasons.append(f"Strong ICP industry match: {lead.get('industry') or lead.get('business_category')} (+15)")
+        else:
+            score += 5
+            reasons.append("Partial ICP alignment (+5)")
+    elif lead.get("company_info"):
+        score += 10
+        reasons.append("Company profile metadata available (+10)")
+
+    return {"score": max(0, min(100, score)), "reasons": reasons, "ai_provider": "rubric_engine"}
+
+
+def personalize_outreach_with_ai(
+    lead: Dict[str, Any],
+    sender_company: str,
+    sender_offer: str,
+    booking_url: str = "",
+) -> Dict[str, Any]:
+    """Generate personalized cold email, subject line, WhatsApp message, follow-up, and call script."""
+    if is_groq_configured():
+        prompt = f"""Write hyper-personalized B2B outbound assets for this lead. Return strictly valid JSON with keys:
+- subject_line (string, under 60 chars, no spam words)
+- cold_email (string, concise 90-130 words, personalized to the lead's business)
+- whatsapp_message (string, friendly conversational 2-3 sentences)
+- follow_up_email (string, short 50-80 word follow-up referencing the first email)
+- calling_script (string, 30-second cold call opener + discovery question + close)
+
+Lead: {json.dumps(lead)}
+Sender Company: {sender_company}
+Sender Offer: {sender_offer}
+Booking Link: {booking_url or 'Available upon reply'}
+"""
+        res = _call_groq(
+            [
+                {"role": "system", "content": "You are a top-performing B2B outbound copywriter. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+        )
+        if res["ok"]:
+            parsed = _safe_json_loads(res["content"])
+            if parsed:
+                parsed["ai_provider"] = "groq"
+                return parsed
+
+    name = lead.get("decision_maker_name") or "there"
+    biz = lead.get("business_name") or "your team"
+    loc = lead.get("location") or "your market"
+    industry = lead.get("industry") or lead.get("business_category") or "your industry"
+    cta = f"Grab a quick 15-min slot here: {booking_url}" if booking_url else "Open to a quick 10-minute chat this week?"
+
+    return {
+        "subject_line": f"Quick idea for {biz}",
+        "cold_email": (
+            f"Hi {name},\n\n"
+            f"I came across {biz} in {loc} and noticed your work in {industry}. "
+            f"At {sender_company or 'our team'}, we help similar teams with {sender_offer or 'predictable B2B lead generation and automated outreach'}.\n\n"
+            f"We recently helped comparable companies book qualified demos without adding extra SDR overhead.\n\n"
+            f"{cta}\n\n"
+            f"Best,\n{sender_company or 'Team'}"
+        ),
+        "whatsapp_message": (
+            f"Hi {name}, noticed {biz}'s work in {industry}. We help teams in {loc} streamline {sender_offer or 'client acquisition'}. "
+            f"Would you be open to a quick 2-minute overview?"
+        ),
+        "follow_up_email": (
+            f"Hi {name},\n\n"
+            f"Just floating my previous note to the top of your inbox — would love to share a quick tailored breakdown for {biz}. "
+            f"{cta}\n\nBest,\n{sender_company or 'Team'}"
+        ),
+        "calling_script": (
+            f"Opener: Hi {name}, this is [Your Name] from {sender_company or 'our team'}. I know I'm catching you out of the blue — do you have 27 seconds?\n"
+            f"Hook: I was looking at {biz} in {loc} and saw you're active in {industry}. We help teams like yours with {sender_offer or 'generating qualified B2B leads'}.\n"
+            f"Discovery: How are you currently handling outbound prospect research and follow-ups?\n"
+            f"Close: Let's book 15 minutes this Thursday to walk through a live sample for {biz}."
+        ),
+        "ai_provider": "template_engine",
+    }
+
+
+def suggest_reply_with_ai(lead: Dict[str, Any], incoming_reply: str, booking_url: str = "") -> Dict[str, Any]:
+    if is_groq_configured():
+        prompt = f"""A prospect replied to our outbound message. Classify intent (interested | objection | not_now | unsubscribe | question) and draft a crisp reply that moves toward booking a meeting.
+Return JSON with keys: intent (string), suggested_reply (string).
+
+Lead: {json.dumps(lead)}
+Incoming Reply: {incoming_reply}
+Calendar Link: {booking_url or 'Propose two time slots'}
+"""
+        res = _call_groq(
+            [
+                {"role": "system", "content": "You are a B2B sales development expert. Output valid JSON only."},
+                {"role": "user", "content": prompt},
+            ],
+            json_mode=True,
+            max_tokens=500,
+        )
+        if res["ok"]:
+            parsed = _safe_json_loads(res["content"])
+            if parsed:
+                parsed["ai_provider"] = "groq"
+                return parsed
+
+    lower = incoming_reply.lower()
+    if any(k in lower for k in ("unsubscribe", "remove", "stop", "not interested")):
+        return {
+            "intent": "unsubscribe",
+            "suggested_reply": "Understood — I've removed you from our list immediately. Apologies for the interruption and wishing you all the best.",
+            "ai_provider": "heuristic",
+        }
+    if any(k in lower for k in ("price", "cost", "how much", "details", "info")):
+        return {
+            "intent": "question",
+            "suggested_reply": f"Thanks for getting back! Happy to share exact numbers tailored to {lead.get('business_name', 'your team')}. "
+            + (f"You can pick a 15-min slot here: {booking_url}" if booking_url else "Does Tuesday or Thursday afternoon work for a quick 10-minute walkthrough?"),
+            "ai_provider": "heuristic",
+        }
+    return {
+        "intent": "interested",
+        "suggested_reply": f"Awesome — glad this resonated! "
+        + (f"Here is my calendar link to pick a convenient time: {booking_url}" if booking_url else "Would tomorrow at 2:00 PM or Thursday at 11:00 AM work for a quick 15-minute call?"),
+        "ai_provider": "heuristic",
+    }
+
+
+def ai_assistant_chat(messages: List[Dict[str, str]], user_context: str = "") -> Dict[str, Any]:
+    if is_groq_configured():
+        sys_msg = {
+            "role": "system",
+            "content": (
+                "You are Velora AI Assistant, a senior B2B sales strategist and lead generation copilot. "
+                "Give actionable, concise advice on ICP targeting, cold email copywriting, WhatsApp outreach, "
+                "objection handling, and CRM pipeline management.\n"
+                f"Workspace Context: {user_context}"
+            ),
+        }
+        res = _call_groq([sys_msg] + messages[-10:], temperature=0.5, max_tokens=1000)
+        if res["ok"]:
+            return {"reply": res["content"], "ai_provider": "groq", "groq_configured": True}
+
+    last_user = messages[-1]["content"] if messages else ""
+    return {
+        "reply": (
+            f"I received your question: \"{last_user[:180]}\".\n\n"
+            "Note: `GROQ_API_KEY` is not configured in the server environment yet, so live LLM generation is running in local guidance mode. "
+            "Add your `GROQ_API_KEY` in `.env` to unlock full Llama 3.3 70B sales copywriting, deep website analysis, and conversational coaching.\n\n"
+            "In the meantime, you can use **Website Analysis**, **Find Leads**, **CRM**, and **Campaigns** directly from the sidebar."
+        ),
+        "ai_provider": "local_guidance",
+        "groq_configured": False,
+    }

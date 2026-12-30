@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #f6f5f3;
+  --card: #ffffff;
+  --chip: rgba(0, 0, 0, 0.04);
+  --inset: #f8f8f8;
+  --fg: #0b0b0b;
+  --muted: #808080;
+  --primary: #161616;
+  --brand-600: #059669;
+  --brand-500: #10b981;
+  --border: rgba(0, 0, 0, 0.08);
+  --shadow-plaque: 0 0 0.5px 0 rgba(0, 0, 0, 0.16), 0 3px 8px 0 rgba(0, 0, 0, 0.08), 0 1px 3px 0 rgba(0, 0, 0, 0.08);
+  --shadow-lg-step: 0 12px 24px rgba(0, 0, 0, 0.06), 0 4px 12px rgba(0, 0, 0, 0.03);
+}
+
+html {
+  scroll-behavior: smooth;
+  font-family: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg);
+  color: var(--fg);
+}
+
+.font-mono {
+  font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.plaque-card {
+  background: var(--card);
+  border-radius: 16px;
+  box-shadow: var(--shadow-plaque);
+}
+
+.chip-tile {
+  background: var(--chip);
+  border-radius: 12px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Marquee edge fade & glide animations */
+.marquee-mask {
+  mask-image: linear-gradient(90deg, transparent 0, #000 60px calc(100% - 60px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 60px calc(100% - 60px), transparent 100%);
+}
+
+@keyframes marqueeLeft {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+
+@keyframes marqueeRight {
+  0% { transform: translateX(-50%); }
+  100% { transform: translateX(0); }
+}
+
+.animate-marquee-slow {
+  animation: marqueeLeft 46s linear infinite;
+}
+.animate-marquee-reverse {
+  animation: marqueeRight 52s linear infinite;
+}
+.animate-marquee-mid {
+  animation: marqueeLeft 40s linear infinite;
+}
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+/* Bottom bleed fade for pipeline tables */
+.bleed-fade-bottom {
+  mask-image: linear-gradient(#000 0 calc(100% - 48px), transparent 100%);
+  -webkit-mask-image: linear-gradient(#000 0 calc(100% - 48px), transparent 100%);
+}
+
+/* Custom emerald range slider matching Explee pricing calculator */
+input[type="range"].velora-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 8px;
+  border-radius: 9999px;
+  outline: none;
+}
+
+input[type="range"].velora-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 2px solid #059669;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].velora-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+}
+
+@keyframes pulseDot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.pulse-emerald {
+  animation: pulseDot 2s ease-in-out infinite;
+}

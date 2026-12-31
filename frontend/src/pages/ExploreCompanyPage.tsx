@@ -37,15 +37,40 @@ export default function ExploreCompanyPage() {
   const [stepIdx, setStepIdx] = useState(0);
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState<'company' | 'icp' | 'outreach'>('company');
+  const [activeTab, setActiveTab] = useState<'company' | 'icp' | 'leads' | 'outreach'>('company');
   const [copiedKey, setCopiedKey] = useState('');
   const [newDomain, setNewDomain] = useState(decodedDomain);
+
+  // Live real leads discovery inside /explore/:domain (no login required)
+  const [leadQuery, setLeadQuery] = useState('');
+  const [leadLocation, setLeadLocation] = useState('');
+  const [leadsLoading, setLeadsLoading] = useState(false);
+  const [discoveredLeads, setDiscoveredLeads] = useState<any[]>([]);
+  const [leadsProvider, setLeadsProvider] = useState('');
+
+  const runExploreLeads = async (q: string, loc: string) => {
+    if (!q.trim()) return;
+    setLeadsLoading(true);
+    try {
+      const res = await apiRequest('/api/ai/explore-leads', {
+        method: 'POST',
+        body: JSON.stringify({ query: q.trim(), location: loc.trim(), max_results: 8 }),
+      });
+      setDiscoveredLeads(res.leads || []);
+      setLeadsProvider(res.provider || 'openstreetmap');
+    } catch {
+      setDiscoveredLeads([]);
+    } finally {
+      setLeadsLoading(false);
+    }
+  };
 
   useEffect(() => {
     setNewDomain(decodedDomain);
     setLoading(true);
     setError('');
     setStepIdx(0);
+    setDiscoveredLeads([]);
 
     const interval = setInterval(() => {
       setStepIdx((s) => (s < AGENT_STEPS.length - 1 ? s + 1 : s));
@@ -58,6 +83,11 @@ export default function ExploreCompanyPage() {
       .then((res) => {
         setData(res);
         setStepIdx(AGENT_STEPS.length);
+        const defaultQuery = (res.icp?.business_categories?.[0] || res.keywords?.[0] || 'software').toString();
+        const defaultLoc = (res.icp?.locations?.[0] || 'India').toString();
+        setLeadQuery(defaultQuery);
+        setLeadLocation(defaultLoc);
+        runExploreLeads(defaultQuery, defaultLoc);
       })
       .catch((err) => setError(err.message || 'Could not explore this domain'))
       .finally(() => {
@@ -126,10 +156,10 @@ export default function ExploreCompanyPage() {
 
           <button
             type="button"
-            onClick={handleContinueToCampaign}
+            onClick={() => setActiveTab('leads')}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-[#047857] transition cursor-pointer"
           >
-            Find Real Leads <ArrowRight className="h-4 w-4" />
+            View Real Leads ({discoveredLeads.length}) <ArrowRight className="h-4 w-4" />
           </button>
         </div>
       </header>
@@ -238,9 +268,10 @@ export default function ExploreCompanyPage() {
             {/* Step Navigation Tabs */}
             <div className="flex flex-wrap gap-2">
               {[
-                { id: 'company', label: '01. What You Sell & Positioning', icon: Globe },
-                { id: 'icp', label: '02. Who Buys It (ICP & Fit Scores)', icon: Target },
-                { id: 'outreach', label: '03. Personalized Email, WhatsApp & Call Script', icon: Mail },
+                { id: 'company', label: '01. What You Sell', icon: Globe },
+                { id: 'icp', label: '02. Who Buys It (ICP)', icon: Target },
+                { id: 'leads', label: `03. Real Leads Found (${discoveredLeads.length})`, icon: Search },
+                { id: 'outreach', label: '04. Personalized Email & WhatsApp', icon: Mail },
               ].map((t) => (
                 <button
                   key={t.id}
@@ -378,8 +409,94 @@ export default function ExploreCompanyPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => setActiveTab('outreach')}
+                    onClick={() => setActiveTab('leads')}
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#059669] py-3 text-sm font-medium text-white hover:bg-[#047857] cursor-pointer"
+                  >
+                    Next: View Real Leads Found ({discoveredLeads.length}) <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* TAB 3: LIVE REAL LEADS DISCOVERY (NO SIGN-IN REQUIRED) */}
+            {activeTab === 'leads' && (
+              <div className="plaque-card p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-lg font-semibold">Real Businesses Matching Your ICP</h2>
+                    <p className="text-xs text-[#808080] mt-0.5">
+                      Live public directory discovery ({leadsProvider || 'openstreetmap'}) — zero fake leads, scored 0–100 automatically.
+                    </p>
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      runExploreLeads(leadQuery, leadLocation);
+                    }}
+                    className="flex flex-wrap gap-2"
+                  >
+                    <input
+                      value={leadQuery}
+                      onChange={(e) => setLeadQuery(e.target.value)}
+                      placeholder="Category / keyword"
+                      className="rounded-xl border border-black/10 bg-[#f8f8f8] px-3 py-2 text-xs"
+                    />
+                    <input
+                      value={leadLocation}
+                      onChange={(e) => setLeadLocation(e.target.value)}
+                      placeholder="City / country"
+                      className="rounded-xl border border-black/10 bg-[#f8f8f8] px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="submit"
+                      disabled={leadsLoading}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#161616] px-4 py-2 text-xs font-medium text-white cursor-pointer"
+                    >
+                      {leadsLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
+                      Search
+                    </button>
+                  </form>
+                </div>
+
+                {leadsLoading ? (
+                  <div className="py-12 text-center text-sm text-[#808080] flex items-center justify-center gap-2">
+                    <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+                    Searching real businesses for &ldquo;{leadQuery}&rdquo; in {leadLocation || 'global'}…
+                  </div>
+                ) : discoveredLeads.length === 0 ? (
+                  <div className="chip-tile p-8 text-center text-sm text-[#808080]">
+                    No businesses returned for this exact query. Try a broader category + city (e.g., &ldquo;school&rdquo; in &ldquo;Delhi&rdquo; or &ldquo;hostel&rdquo; in &ldquo;Karol Bagh&rdquo;).
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {discoveredLeads.map((lead: any, idx: number) => (
+                      <div key={idx} className="rounded-xl border border-black/[0.08] bg-[#f8f8f8] p-4 space-y-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-sm text-[#0b0b0b]">{lead.business_name}</div>
+                          <span className="rounded-full bg-[#059669]/12 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#047857] shrink-0">
+                            {lead.score}/100
+                          </span>
+                        </div>
+                        <div className="text-xs text-[#808080] line-clamp-2">{lead.location || '—'}</div>
+                        <div className="flex flex-wrap gap-3 text-xs pt-1">
+                          {lead.website && (
+                            <a href={lead.website} target="_blank" rel="noreferrer" className="text-[#059669] hover:underline truncate max-w-[200px]">
+                              {lead.website}
+                            </a>
+                          )}
+                          {lead.phone && <span className="font-mono text-[#0b0b0b]/75">{lead.phone}</span>}
+                          {lead.email && <span className="font-mono text-[#059669]">{lead.email}</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('outreach')}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#047857] cursor-pointer"
                   >
                     Next: Preview Personalized Outreach <ArrowRight className="h-4 w-4" />
                   </button>
@@ -387,7 +504,7 @@ export default function ExploreCompanyPage() {
               </div>
             )}
 
-            {/* TAB 3: PERSONALIZED OUTREACH PREVIEW */}
+            {/* TAB 4: PERSONALIZED OUTREACH PREVIEW */}
             {activeTab === 'outreach' && (
               <div className="grid gap-5 lg:grid-cols-2">
                 <div className="plaque-card p-6 space-y-4">

@@ -179,6 +179,54 @@ def explore_company(
     }
 
 
+class ExploreLeadsRequest(BaseModel):
+    query: str
+    location: str = ""
+    max_results: int = 8
+
+
+@router.post("/explore-leads")
+def explore_real_leads(payload: ExploreLeadsRequest):
+    """Public real business discovery for /explore/:domain (Google Places if configured, else free OpenStreetMap)."""
+    from app.integrations.google_places import (
+        is_google_places_configured,
+        search_google_places,
+        search_openstreetmap_businesses,
+    )
+    from app.integrations.groq_ai import score_lead_with_ai
+
+    q = payload.query.strip()
+    if not q:
+        raise HTTPException(status_code=400, detail="Search query is required.")
+
+    if is_google_places_configured():
+        res = search_google_places(
+            query=q,
+            location=payload.location,
+            max_results=min(payload.max_results, 10),
+            enrich_websites=False,
+        )
+    else:
+        res = search_openstreetmap_businesses(
+            query=q,
+            location=payload.location,
+            max_results=min(payload.max_results, 10),
+            enrich_websites=False,
+        )
+
+    scored_leads = []
+    for item in res.get("leads", []):
+        sc = score_lead_with_ai(item)
+        scored_leads.append({**item, "score": sc["score"], "score_reasons": sc["reasons"]})
+
+    scored_leads.sort(key=lambda x: x["score"], reverse=True)
+    return {
+        "provider": res.get("provider", "openstreetmap"),
+        "leads": scored_leads,
+        "message": res.get("message", ""),
+    }
+
+
 @router.post("/analyze-website")
 def analyze_website(
     payload: WebsiteAnalyzeRequest,

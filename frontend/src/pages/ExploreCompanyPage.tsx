@@ -502,30 +502,77 @@ export default function ExploreCompanyPage() {
           </div>
         )}
 
-        {/* PHASE 2: EXPLORE COMPETITORS */}
+        {/* PHASE 2: EXPLORE COMPETITORS (EXACT MATCH TO d_02) */}
         {phase === 'explore_competitors' && (
           <div className="space-y-4">
-            <h1 className="text-2xl font-normal tracking-[-0.02em]">Explore competitors &amp; positioning</h1>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="plaque-card p-6 space-y-3">
-                <div className="text-xs font-mono uppercase text-[#808080]">Products &amp; Services</div>
-                {(data?.products_services || []).map((p: string, i: number) => (
-                  <div key={i} className="chip-tile flex items-start gap-2 px-3.5 py-2.5 text-sm">
-                    <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#16a34a]" />
-                    <span>{p}</span>
-                  </div>
-                ))}
+            <h1 className="text-2xl font-normal tracking-[-0.02em]">Explore competitors</h1>
+            <div className="plaque-card p-6 sm:p-8 space-y-6">
+              <div>
+                <h2 className="text-base font-semibold text-[#0b0b0b]">
+                  {data?.positioning || `${data?.company_name}, ${customLocation}`}
+                </h2>
+                <ul className="mt-2.5 space-y-1.5 text-sm text-[#0b0b0b]/75">
+                  {((data?.highlights && data.highlights.length > 0)
+                    ? data.highlights
+                    : (data?.products_services || []).slice(0, 3)
+                  ).map((h: string, i: number) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="mt-2 h-1 w-1 rounded-full bg-[#808080] shrink-0" />
+                      <span>{h}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-              <div className="plaque-card p-6 space-y-3">
-                <div className="text-xs font-mono uppercase text-[#808080]">Market Positioning &amp; Competitors</div>
-                <p className="text-sm text-[#0b0b0b]/80 leading-relaxed">{data?.positioning}</p>
-                {(data?.competitors || []).length > 0 && (
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    {data.competitors.map((c: string) => (
-                      <span key={c} className="rounded-lg bg-[#f6f5f3] border border-black/[0.06] px-3 py-1.5 font-mono text-xs">
-                        {c}
-                      </span>
-                    ))}
+
+              {/* SEARCH QUERY CHIPS */}
+              <div className="space-y-2">
+                <div className="font-mono text-[10px] uppercase tracking-wider text-[#808080]">Search</div>
+                <div className="flex flex-wrap gap-2">
+                  {(data?.competitor_search_queries || data?.keywords?.slice(0, 3) || []).map((q: string) => (
+                    <span
+                      key={q}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#f8f8f8] px-3 py-1.5 text-xs text-[#0b0b0b]/85"
+                    >
+                      <Search className="h-3 w-3 text-[#808080]" />
+                      {q}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* COMPETITOR DOMAIN GRID WITH LIVE FAVICONS */}
+              <div className="space-y-3 pt-2 border-t border-black/[0.06]">
+                <span className="inline-flex items-center gap-1 rounded-md bg-[#16a34a]/15 px-2.5 py-0.5 text-xs font-semibold text-[#15803d]">
+                  <Check className="h-3.5 w-3.5" /> {(data?.competitors || []).length} found
+                </span>
+
+                {(data?.competitors || []).length > 0 ? (
+                  <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
+                    {(data.competitors || []).map((comp: string) => {
+                      const cleanDom = String(comp).replace(/^https?:\/\//i, '').replace(/^www\./i, '').split('/')[0].trim();
+                      const fav = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(cleanDom)}&sz=64`;
+                      return (
+                        <a
+                          key={cleanDom}
+                          href={`https://${cleanDom}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-2.5 rounded-xl border border-black/[0.07] bg-[#f8f8f8] px-3.5 py-2.5 text-xs font-medium text-[#0b0b0b] hover:bg-white hover:shadow-xs transition"
+                        >
+                          <img
+                            src={fav}
+                            alt=""
+                            className="h-4 w-4 rounded-[3px] shrink-0"
+                            onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                          />
+                          <span className="truncate font-mono">{cleanDom}</span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="chip-tile p-4 text-xs text-[#808080]">
+                    Save your Groq API key in Admin Panel → API Keys to discover live competitor domains automatically.
                   </div>
                 )}
               </div>
@@ -580,7 +627,7 @@ export default function ExploreCompanyPage() {
           </div>
         )}
 
-        {/* PHASES 4, 5, 6: COMPANIES | PEOPLE | EMAILS WORKSPACE (MATCHING EXPLEE FRAMES 8–12) */}
+        {/* PHASES 4, 5, 6: COMPANIES | PEOPLE | EMAILS WORKSPACE (MATCHING EXPLEE FRAMES 8–12 & d_06) */}
         {(phase === 'find_customers' || phase === 'find_people' || phase === 'write_emails') && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -619,7 +666,7 @@ export default function ExploreCompanyPage() {
             <div className="inline-flex rounded-xl bg-black/[0.04] p-1 gap-1">
               {[
                 { id: 'companies', label: `Companies (${leads.length})`, icon: Building2, p: 'find_customers' as Phase },
-                { id: 'people', label: 'People', icon: Users, p: 'find_people' as Phase },
+                { id: 'people', label: `People (${leads.length})`, icon: Users, p: 'find_people' as Phase },
                 { id: 'emails', label: 'Emails', icon: Mail, p: 'write_emails' as Phase },
               ].map((t) => (
                 <button
@@ -639,13 +686,18 @@ export default function ExploreCompanyPage() {
               ))}
             </div>
 
-            {/* TAB A: COMPANIES TABLE (Frame 8) */}
+            {/* TAB A: COMPANIES TABLE WITH FAVICONS (Frame 8) */}
             {outreachTab === 'companies' && (
               <div className="plaque-card overflow-x-auto">
                 {leadsLoading ? (
-                  <div className="flex items-center justify-center gap-2 py-16 text-sm text-[#808080]">
-                    <Loader2 className="h-4 w-4 animate-spin text-[#16a34a]" />
-                    Finding real businesses matching &ldquo;{activeCampaign?.name}&rdquo; in {customLocation}…
+                  <div className="py-14 px-6 flex flex-col items-center justify-center space-y-5">
+                    <div className="plaque-card max-w-md w-full p-6 text-left space-y-2 border border-black/[0.06]">
+                      <div className="tabular-nums text-3xl font-semibold text-[#0b0b0b]">0–100 AI Fit</div>
+                      <div className="text-xs text-[#808080]">Finding &amp; scoring real businesses for &ldquo;{activeCampaign?.name}&rdquo; in {customLocation}</div>
+                      <div className="flex items-center gap-2 pt-2 text-xs text-[#059669]">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Querying live directory…
+                      </div>
+                    </div>
                   </div>
                 ) : leads.length === 0 ? (
                   <div className="p-10 text-center text-sm text-[#808080]">
@@ -656,81 +708,134 @@ export default function ExploreCompanyPage() {
                     <thead>
                       <tr className="border-b border-black/[0.08] uppercase text-[#808080]">
                         <th className="p-4">Company</th>
-                        <th className="py-3.5 pr-4">Description / Category</th>
+                        <th className="py-3.5 pr-4">Description</th>
                         <th className="py-3.5 pr-4">Location</th>
-                        <th className="py-3.5 pr-4 text-right">AI Fit Score</th>
+                        <th className="py-3.5 pr-4 text-right">AI Fit</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-black/[0.05]">
-                      {leads.map((l, idx) => (
-                        <tr
-                          key={idx}
-                          onClick={() => {
-                            setSelectedLeadIdx(idx);
-                            setOutreachTab('emails');
-                            setPhase('write_emails');
-                          }}
-                          className="hover:bg-black/[0.02] cursor-pointer"
-                        >
-                          <td className="p-4">
-                            <div className="font-semibold text-sm text-[#0b0b0b]">{l.business_name}</div>
-                            <div className="font-mono text-[11px] text-[#808080]">{l.website || leadsProvider}</div>
-                          </td>
-                          <td className="py-3.5 pr-4 text-[#0b0b0b]/75 max-w-[280px] truncate">
-                            {l.company_info || l.business_category || activeCampaign?.name}
-                          </td>
-                          <td className="py-3.5 pr-4 text-[#808080] max-w-[220px] truncate">{l.location || '—'}</td>
-                          <td className="py-3.5 pr-4 text-right">
-                            <span className="rounded-full bg-[#16a34a]/12 px-2.5 py-0.5 font-mono font-semibold text-[#15803d]">
-                              {l.score}/100
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                      {leads.map((l, idx) => {
+                        const initials = (l.business_name || 'B').slice(0, 2).toUpperCase();
+                        return (
+                          <tr
+                            key={idx}
+                            onClick={() => {
+                              setSelectedLeadIdx(idx);
+                              setOutreachTab('emails');
+                              setPhase('write_emails');
+                            }}
+                            className="hover:bg-black/[0.02] cursor-pointer"
+                          >
+                            <td className="p-4">
+                              <div className="flex items-center gap-3">
+                                {l.favicon ? (
+                                  <img
+                                    src={l.favicon}
+                                    alt=""
+                                    className="h-6 w-6 rounded-md border border-black/[0.06] bg-white p-0.5 shrink-0"
+                                    onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                                  />
+                                ) : (
+                                  <div className="flex h-6 w-6 items-center justify-center rounded-md bg-[#059669]/12 text-[10px] font-semibold text-[#047857] shrink-0">
+                                    {initials}
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-sm text-[#0b0b0b] truncate">{l.business_name}</div>
+                                  <div className="font-mono text-[11px] text-[#808080] truncate">{l.domain || l.website || leadsProvider}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 pr-4 text-[#0b0b0b]/75 max-w-[280px] truncate">
+                              {l.company_info || l.business_category || activeCampaign?.name}
+                            </td>
+                            <td className="py-3.5 pr-4 text-[#808080] max-w-[220px] truncate">{l.location || '—'}</td>
+                            <td className="py-3.5 pr-4 text-right">
+                              <span className="rounded-full bg-[#16a34a]/12 px-2.5 py-0.5 font-mono font-semibold text-[#15803d]">
+                                {l.score}/100
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}
               </div>
             )}
 
-            {/* TAB B: PEOPLE / DECISION MAKERS */}
+            {/* TAB B: PEOPLE / DECISION MAKERS 4-COLUMN TABLE WITH AVATARS & FAVICONS (EXACT d_06) */}
             {outreachTab === 'people' && (
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="plaque-card overflow-x-auto">
                 {leads.length === 0 ? (
-                  <div className="plaque-card p-8 text-sm text-[#808080] sm:col-span-2 text-center">
-                    Discover companies in the Companies tab first to identify decision-maker roles.
+                  <div className="p-10 text-sm text-[#808080] text-center">
+                    Discover companies in the Companies tab first to identify decision makers.
                   </div>
                 ) : (
-                  leads.map((l, idx) => {
-                    const role = (activeCampaign?.roles || ['Founder / Director'])[idx % 3] || 'Decision Maker';
-                    return (
-                      <div
-                        key={idx}
-                        onClick={() => {
-                          setSelectedLeadIdx(idx);
-                          setOutreachTab('emails');
-                          setPhase('write_emails');
-                        }}
-                        className="plaque-card p-4 flex items-center justify-between gap-3 cursor-pointer hover:ring-1 hover:ring-[#16a34a]"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-sm truncate">{l.decision_maker_name || role}</div>
-                          <div className="text-xs text-[#808080] truncate">{role} · {l.business_name}</div>
-                          <div className="mt-1 font-mono text-[11px] text-[#059669] truncate">
-                            {l.email || l.phone || 'Enrich via Hunter/Apollo in Dashboard'}
-                          </div>
-                        </div>
-                        <button type="button" className="shrink-0 rounded-lg bg-black/[0.05] px-2.5 py-1.5 text-xs font-medium">
-                          Write Email →
-                        </button>
-                      </div>
-                    );
-                  })
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-black/[0.08] uppercase text-[#808080]">
+                        <th className="p-4">Decision Maker</th>
+                        <th className="py-3.5 pr-4">Job Title</th>
+                        <th className="py-3.5 pr-4">Company</th>
+                        <th className="py-3.5 pr-4">Geo</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-black/[0.05]">
+                      {leads.map((l, idx) => {
+                        const role = l.decision_maker_role || (activeCampaign?.roles || ['Founder', 'Director', 'Operations Head'])[idx % 3] || 'Decision Maker';
+                        const displayName = l.decision_maker_name || `${role} at ${l.business_name}`;
+                        const avatarUrl = `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(displayName)}&backgroundColor=059669,161616,047857,3f3f46&textColor=ffffff`;
+                        return (
+                          <tr
+                            key={idx}
+                            onClick={() => {
+                              setSelectedLeadIdx(idx);
+                              setOutreachTab('emails');
+                              setPhase('write_emails');
+                            }}
+                            className="hover:bg-black/[0.02] cursor-pointer"
+                          >
+                            <td className="p-4">
+                              <div className="flex items-center gap-3">
+                                <img
+                                  src={avatarUrl}
+                                  alt={displayName}
+                                  className="h-8 w-8 rounded-full border border-black/[0.08] shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-semibold text-sm text-[#0b0b0b] truncate">{displayName}</div>
+                                  <div className="font-mono text-[10.5px] text-[#059669] truncate">
+                                    {l.email || l.phone || 'Enrich via Hunter/Apollo'}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 pr-4 font-medium text-[#0b0b0b]/80">{role}</td>
+                            <td className="py-3.5 pr-4">
+                              <div className="inline-flex items-center gap-2">
+                                {l.favicon && (
+                                  <img
+                                    src={l.favicon}
+                                    alt=""
+                                    className="h-4 w-4 rounded-[3px] shrink-0"
+                                    onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                                  />
+                                )}
+                                <span className="font-mono text-[#0b0b0b]/80">{l.domain || l.business_name}</span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 pr-4 text-[#808080]">{(l.location || customLocation).split(',').slice(-2).join(', ')}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
                 )}
               </div>
             )}
 
-            {/* TAB C: 2-COLUMN SPLIT EMAIL STUDIO (EXACT MATCH TO FRAMES 10–12) */}
+            {/* TAB C: 2-COLUMN SPLIT EMAIL STUDIO WITH AVATARS (EXACT MATCH TO FRAMES 10–12) */}
             {outreachTab === 'emails' && (
               <div className="plaque-card grid lg:grid-cols-12 overflow-hidden min-h-[440px]">
                 {/* Left Lead List */}
@@ -740,26 +845,38 @@ export default function ExploreCompanyPage() {
                       Sample prospect preview (no directory matches for this filter).
                     </div>
                   ) : (
-                    leads.map((l, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setSelectedLeadIdx(idx)}
-                        className={`w-full p-4 text-left transition cursor-pointer ${
-                          selectedLeadIdx === idx
-                            ? 'bg-white ring-1 ring-inset ring-[#161616]'
-                            : 'bg-[#f8f8f8]/60 hover:bg-white'
-                        }`}
-                      >
-                        <div className="font-semibold text-sm truncate">{l.business_name}</div>
-                        <div className="text-xs text-[#808080] truncate">
-                          {(activeCampaign?.roles || ['Founder'])[idx % 3]} · {l.location?.split(',')[0] || customLocation}
-                        </div>
-                        <div className="mt-1 font-mono text-[11px] text-[#808080] truncate">
-                          {l.email || l.website || 'Ready for outreach'}
-                        </div>
-                      </button>
-                    ))
+                    leads.map((l, idx) => {
+                      const role = l.decision_maker_role || (activeCampaign?.roles || ['Founder', 'Director', 'Operations Head'])[idx % 3];
+                      const avatarUrl = `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(l.business_name)}&backgroundColor=059669,161616,047857,3f3f46&textColor=ffffff`;
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => setSelectedLeadIdx(idx)}
+                          className={`flex w-full items-start gap-3 p-4 text-left transition cursor-pointer ${
+                            selectedLeadIdx === idx
+                              ? 'bg-white ring-1 ring-inset ring-[#161616]'
+                              : 'bg-[#f8f8f8]/60 hover:bg-white'
+                          }`}
+                        >
+                          <img
+                            src={l.favicon || avatarUrl}
+                            alt=""
+                            className="mt-0.5 h-8 w-8 rounded-full border border-black/[0.08] bg-white object-cover shrink-0"
+                            onError={(e) => { (e.target as HTMLImageElement).src = avatarUrl; }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-semibold text-sm truncate">{l.decision_maker_name || l.business_name}</div>
+                            <div className="text-xs text-[#808080] truncate">
+                              {role} · {l.domain || l.business_name}
+                            </div>
+                            <div className="mt-1 font-mono text-[11px] text-[#808080] truncate">
+                              {l.email || l.phone || 'Ready for outreach'}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
                   )}
                 </div>
 

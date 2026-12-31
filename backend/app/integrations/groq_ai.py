@@ -78,10 +78,12 @@ def analyze_website_with_ai(url: str, scraped: Dict[str, Any]) -> Dict[str, Any]
         prompt = f"""Analyze this business website carefully and return strictly valid JSON with keys:
 - company_name (string)
 - summary (2-3 sentence executive summary accurately describing what this exact business does and where it operates)
+- highlights (array of 3 concise bullet strings summarizing key differentiators)
 - products_services (array of 3-6 specific products or services offered on the site)
 - target_market (object with keys: primary_segments (array), geography (string - exact city/region/country mentioned on site), company_size (string), buyer_personas (array))
-- competitors (array of 3-5 likely real competitor names or domains in the SAME niche and geography)
-- positioning (string describing market positioning)
+- competitor_search_queries (array of 3 short search phrases used to find direct competitors, e.g. ["girls PG Karol Bagh", "women's hostel Karol Bagh", "UPSC girls accommodation"])
+- competitors (array of 6-9 real competitor website domains in the SAME niche and geography, e.g. ["stanzaliving.com", "your-space.in", "zolo.in"] — domain format only, no https://)
+- positioning (string describing market positioning, e.g. "Girls' PG accommodation, Delhi")
 - value_proposition (string describing core value prop)
 - keywords (array of 6-10 specific search keywords relevant to their exact business & local partners)
 
@@ -93,7 +95,7 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
 """
         res = _call_groq(
             [
-                {"role": "system", "content": "You are a senior B2B growth strategist and market researcher. Output valid JSON only. Never guess software/SaaS if the site is local hospitality, education, healthcare, or retail."},
+                {"role": "system", "content": "You are a senior B2B growth strategist and market researcher. Output valid JSON only. Always include 6-9 real competitor domains in the exact same niche and geography."},
                 {"role": "user", "content": prompt},
             ],
             json_mode=True,
@@ -137,6 +139,7 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
     return {
         "company_name": company_name[:120],
         "summary": summary,
+        "highlights": headings[:3] if headings else [summary[:90]],
         "products_services": headings[:5] if headings else [f"Core offering on {domain}"],
         "target_market": {
             "primary_segments": keywords[:3] or ["Local Partners", "Institutional Buyers"],
@@ -144,8 +147,9 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
             "company_size": "10-250 employees",
             "buyer_personas": ["Founder / Director", "Operations Manager", "Partnerships Head"],
         },
+        "competitor_search_queries": [f"{' '.join(keywords[:2])} {detected_geo}".strip(), f"alternatives to {company_name}", f"top {keywords[0] if keywords else 'providers'} {detected_geo}".strip()],
         "competitors": [],
-        "positioning": f"Extracted from live page signals on {domain}.",
+        "positioning": f"{company_name}, {detected_geo}",
         "value_proposition": meta_desc or (headings[0] if headings else f"Solutions provided by {company_name}"),
         "keywords": keywords or [domain.split(".")[0]],
         "ai_provider": "html_extractor",

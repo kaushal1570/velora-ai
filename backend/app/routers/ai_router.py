@@ -164,6 +164,8 @@ def explore_company(
         "favicon": f"https://www.google.com/s2/favicons?domain={domain}&sz=64",
         "company_name": record.company_name or domain,
         "summary": record.summary,
+        "highlights": analysis.get("highlights", []),
+        "competitor_search_queries": analysis.get("competitor_search_queries", []),
         "products_services": record.products_services,
         "target_market": record.target_market,
         "competitors": record.competitors,
@@ -217,7 +219,9 @@ def explore_real_leads(payload: ExploreLeadsRequest):
     scored_leads = []
     for item in res.get("leads", []):
         sc = score_lead_with_ai(item)
-        scored_leads.append({**item, "score": sc["score"], "score_reasons": sc["reasons"]})
+        dom = extract_domain(item.get("website", "")) if item.get("website") else ""
+        favicon = f"https://www.google.com/s2/favicons?domain={dom}&sz=64" if dom else ""
+        scored_leads.append({**item, "domain": dom, "favicon": favicon, "score": sc["score"], "score_reasons": sc["reasons"]})
 
     scored_leads.sort(key=lambda x: x["score"], reverse=True)
     return {

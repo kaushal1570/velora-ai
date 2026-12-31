@@ -26,28 +26,36 @@ def _call_groq(
         "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
         "Content-Type": "application/json",
     }
-    model_name = (settings.GROQ_MODEL or "llama-3.3-70b-versatile").strip()
-    payload: Dict[str, Any] = {
-        "model": model_name,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
+    FALLBACK_MODELS = ["openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b"]
+    primary = (settings.GROQ_MODEL or FALLBACK_MODELS[0]).strip()
+    candidates = [primary] + [m for m in FALLBACK_MODELS if m != primary]
 
     try:
-        with httpx.Client(timeout=30.0) as client:
-            resp = client.post(GROQ_API_URL, headers=headers, json=payload)
-            if resp.status_code != 200 and json_mode:
-                # Retry without strict json_object mode in case model rejects it
-                payload.pop("response_format", None)
+        with httpx.Client(timeout=35.0) as client:
+            last_err = ""
+            for model_name in candidates:
+                payload: Dict[str, Any] = {
+                    "model": model_name,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                }
+                if json_mode:
+                    payload["response_format"] = {"type": "json_object"}
                 resp = client.post(GROQ_API_URL, headers=headers, json=payload)
-            if resp.status_code != 200:
-                return {"ok": False, "error": f"Groq API error {resp.status_code}: {resp.text[:300]}"}
-            data = resp.json()
-            content = data["choices"][0]["message"]["content"]
-            return {"ok": True, "content": content, "usage": data.get("usage", {})}
+                if resp.status_code == 404:
+                    last_err = f"Model {model_name} not found"
+                    continue
+                if resp.status_code != 200 and json_mode:
+                    payload.pop("response_format", None)
+                    resp = client.post(GROQ_API_URL, headers=headers, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    content = data["choices"][0]["message"]["content"]
+                    return {"ok": True, "content": content, "usage": data.get("usage", {})}
+                last_err = f"Groq API error {resp.status_code}: {resp.text[:300]}"
+                break
+            return {"ok": False, "error": last_err or "Groq call failed"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)[:300]}
 

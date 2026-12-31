@@ -1010,7 +1010,7 @@ export default function LandingPage() {
           </div>
 
           <div className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-black/[0.06] pt-6 text-xs text-[#808080]">
-            <div>© {new Date().getFullYear()} Velora AI Inc. All rights reserved.</div>
+            <div>Developed by Kaushal Jha</div>
             <div className="flex gap-5">
               <span>Privacy Policy</span>
               <span>Terms of Service</span>

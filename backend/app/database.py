@@ -4,10 +4,13 @@ from sqlalchemy.orm import DeclarativeBase, sessionmaker
 from app.config import settings
 
 if settings.DATABASE_URL.startswith("sqlite"):
-    engine = create_engine(
-        settings.DATABASE_URL,
-        connect_args={"check_same_thread": False},
-    )
+    sqlite_kwargs = {"connect_args": {"check_same_thread": False}}
+    try:
+        from pysqlite3 import dbapi2 as _pysqlite3_dbapi2
+        sqlite_kwargs["module"] = _pysqlite3_dbapi2
+    except ImportError:
+        pass
+    engine = create_engine(settings.DATABASE_URL, **sqlite_kwargs)
 else:
     engine = create_engine(
         settings.DATABASE_URL,

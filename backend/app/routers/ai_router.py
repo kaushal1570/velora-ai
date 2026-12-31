@@ -1,7 +1,7 @@
 import time
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,7 @@ from app.integrations.groq_ai import (
     is_groq_configured,
     personalize_outreach_with_ai,
 )
-from app.integrations.web_scraper import normalize_url, scrape_website
+from app.integrations.web_scraper import extract_domain, normalize_url, scrape_website
 from app.models import ICPProfile, Lead, User, WebsiteAnalysis
 
 router = APIRouter(prefix="/api/ai", tags=["AI Intelligence"])
@@ -43,6 +43,140 @@ class AssistantMessage(BaseModel):
 
 class AssistantRequest(BaseModel):
     messages: List[AssistantMessage]
+
+
+@router.get("/quick-lookup")
+def quick_lookup(domain: str = Query(..., min_length=3)):
+    """Fast live metadata lookup for Explee-style hero search bar autocomplete dropdown."""
+    clean_domain = extract_domain(domain)
+    if not clean_domain or "." not in clean_domain:
+        raise HTTPException(status_code=400, detail="Invalid domain")
+
+    scraped = scrape_website(clean_domain, timeout=5.0)
+    raw_title = scraped.get("og_site_name") or (scraped.get("title", "").split("|")[0].split("-")[0].strip())
+    fallback_name = clean_domain.split(".")[0].replace("-", " ").title()
+    company_name = (raw_title or fallback_name)[:80]
+    description = (
+        scraped.get("meta_description")
+        or (scraped.get("headings")[0] if scraped.get("headings") else "")
+        or f"Explore {company_name} positioning, ICP segments, and outbound campaigns"
+    )[:180]
+
+    return {
+        "domain": clean_domain,
+        "url": scraped.get("url") or f"https://{clean_domain}",
+        "company_name": company_name,
+        "description": description,
+        "favicon": f"https://www.google.com/s2/favicons?domain={clean_domain}&sz=64",
+        "reachable": scraped.get("reachable", False),
+    }
+
+
+@router.post("/explore")
+def explore_company(
+    payload: WebsiteAnalyzeRequest,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_optional_user),
+):
+    """Full Explee-style post-URL pipeline: live website analysis + ICP segments + sample outreach."""
+    start = time.time()
+    url = normalize_url(payload.url)
+    domain = extract_domain(url)
+    if not domain or "." not in domain:
+        raise HTTPException(status_code=400, detail="Please enter a valid website URL (e.g., aspiroliving.com).")
+
+    scraped = scrape_website(url, timeout=10.0)
+    analysis = analyze_website_with_ai(url, scraped)
+    icp = generate_icp_with_ai(
+        business_summary=analysis.get("summary", ""),
+        products_services=analysis.get("products_services", []),
+        target_hint=", ".join((analysis.get("target_market") or {}).get("primary_segments", [])),
+        geography_hint=(analysis.get("target_market") or {}).get("geography", ""),
+    )
+
+    sample_lead = {
+        "business_name": (icp.get("business_categories") or ["Target Business"])[0],
+        "location": (icp.get("locations") or ["Your Target Region"])[0],
+        "industry": (icp.get("industries") or ["B2B"])[0],
+        "decision_maker_name": "Alex",
+        "decision_maker_role": (icp.get("decision_makers") or ["Founder"])[0],
+    }
+    sample_outreach = personalize_outreach_with_ai(
+        lead=sample_lead,
+        sender_company=analysis.get("company_name") or domain,
+        sender_offer=analysis.get("value_proposition") or analysis.get("summary") or f"solutions from {domain}",
+    )
+
+    # Build scored ICP segments table like Explee's "Figures out who buys it"
+    industries = icp.get("industries") or ["Target Segment"]
+    dms = icp.get("decision_makers") or ["Founder / CEO"]
+    sizes = icp.get("company_sizes") or ["11-50 employees"]
+    segments = []
+    for idx, ind in enumerate(industries[:6]):
+        segments.append(
+            {
+                "segment": ind,
+                "decision_maker": dms[idx % len(dms)],
+                "company_size": sizes[idx % len(sizes)],
+                "fit_score": max(72, 95 - idx * 4),
+            }
+        )
+
+    record = WebsiteAnalysis(
+        user_id=current_user.id if current_user else None,
+        url=url,
+        company_name=analysis.get("company_name", ""),
+        summary=analysis.get("summary", ""),
+        products_services=analysis.get("products_services", []),
+        target_market=analysis.get("target_market", {}),
+        competitors=analysis.get("competitors", []),
+        positioning=analysis.get("positioning", ""),
+        value_proposition=analysis.get("value_proposition", ""),
+        keywords=analysis.get("keywords", []),
+        raw_metadata={
+            "reachable": scraped.get("reachable"),
+            "status_code": scraped.get("status_code"),
+            "title": scraped.get("title"),
+            "emails_found": scraped.get("emails", []),
+            "phones_found": scraped.get("phones", []),
+            "social_links": scraped.get("social_links", []),
+        },
+        ai_provider=analysis.get("ai_provider", "html_extractor"),
+        status="completed",
+    )
+    db.add(record)
+    log_api_usage(
+        db,
+        user_id=current_user.id if current_user else None,
+        provider=record.ai_provider,
+        endpoint="/api/ai/explore",
+        credits_used=0,
+        status_code=200,
+        start_time=start,
+    )
+    db.commit()
+    db.refresh(record)
+
+    return {
+        "analysis_id": record.id,
+        "domain": domain,
+        "url": url,
+        "favicon": f"https://www.google.com/s2/favicons?domain={domain}&sz=64",
+        "company_name": record.company_name or domain,
+        "summary": record.summary,
+        "products_services": record.products_services,
+        "target_market": record.target_market,
+        "competitors": record.competitors,
+        "positioning": record.positioning,
+        "value_proposition": record.value_proposition,
+        "keywords": record.keywords,
+        "raw_metadata": record.raw_metadata,
+        "ai_provider": record.ai_provider,
+        "groq_configured": is_groq_configured(),
+        "icp": icp,
+        "segments": segments,
+        "sample_outreach": sample_outreach,
+    }
 
 
 @router.post("/analyze-website")

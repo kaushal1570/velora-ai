@@ -2,6 +2,7 @@ import React from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import LandingPage from './pages/LandingPage';
+import ExploreCompanyPage from './pages/ExploreCompanyPage';
 import AuthPage from './pages/AuthPage';
 import DashboardLayout from './components/DashboardLayout';
 import { OverviewPage } from './pages/dashboard/OverviewPage';
@@ -44,6 +45,7 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/" element={<LandingPage />} />
+          <Route path="/explore/:domain" element={<ExploreCompanyPage />} />
           <Route path="/auth" element={<AuthPage />} />
 
           <Route

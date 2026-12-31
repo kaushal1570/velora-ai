@@ -20,7 +20,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { NetworkCanvas, VeloraLogo } from '../components/BrandVisuals';
+import { HeroFunnelCanvas, NetworkCanvas, VeloraLogo } from '../components/BrandVisuals';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
 
@@ -115,9 +115,8 @@ export default function LandingPage() {
   const [pillIdx, setPillIdx] = useState(0);
   const [placeholderText, setPlaceholderText] = useState('');
   const [websiteInput, setWebsiteInput] = useState('');
-  const [analyzing, setAnalyzing] = useState(false);
-  const [analysisResult, setAnalysisResult] = useState<any>(null);
-  const [analysisError, setAnalysisError] = useState('');
+  const [lookupResult, setLookupResult] = useState<any>(null);
+  const [lookupLoading, setLookupLoading] = useState(false);
 
   // "I don't have a website" modal
   const [noSiteOpen, setNoSiteOpen] = useState(false);
@@ -178,6 +177,24 @@ export default function LandingPage() {
     return () => clearTimeout(timer);
   }, []);
 
+  // Debounced live company lookup as user types a domain (Explee autocomplete style)
+  useEffect(() => {
+    const cleaned = websiteInput.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (!cleaned || !cleaned.includes('.') || cleaned.split('.').pop()!.length < 2) {
+      setLookupResult(null);
+      setLookupLoading(false);
+      return;
+    }
+    setLookupLoading(true);
+    const t = setTimeout(() => {
+      apiRequest(`/api/ai/quick-lookup?domain=${encodeURIComponent(cleaned)}`)
+        .then((res) => setLookupResult(res))
+        .catch(() => setLookupResult(null))
+        .finally(() => setLookupLoading(false));
+    }, 350);
+    return () => clearTimeout(t);
+  }, [websiteInput]);
+
   // Load real pricing plans from backend
   useEffect(() => {
     apiRequest<{ plans: any[] }>('/api/billing/plans')
@@ -185,23 +202,15 @@ export default function LandingPage() {
       .catch(() => {});
   }, []);
 
-  const handleAnalyzeUrl = async (e: React.FormEvent) => {
+  const launchExplore = (raw: string) => {
+    const cleaned = raw.trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (!cleaned) return;
+    navigate(`/explore/${encodeURIComponent(cleaned)}`);
+  };
+
+  const handleAnalyzeUrl = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!websiteInput.trim()) return;
-    setAnalyzing(true);
-    setAnalysisError('');
-    setAnalysisResult(null);
-    try {
-      const data = await apiRequest('/api/ai/analyze-website', {
-        method: 'POST',
-        body: JSON.stringify({ url: websiteInput.trim() }),
-      });
-      setAnalysisResult(data);
-    } catch (err: any) {
-      setAnalysisError(err.message || 'Could not analyze website');
-    } finally {
-      setAnalyzing(false);
-    }
+    launchExplore(websiteInput);
   };
 
   const scrollToHero = () => {
@@ -347,11 +356,9 @@ export default function LandingPage() {
         )}
       </header>
 
-      {/* HERO SECTION */}
-      <section className="relative flex min-h-[calc(100dvh-80px)] flex-col items-center justify-center px-5 py-16 text-center">
-        <NetworkCanvas />
-
-        <div className="relative z-10 mx-auto flex max-w-[820px] flex-col items-center">
+      {/* HERO SECTION — EXACT EXPLEE LEFT/RIGHT FLANKING FUNNEL UI */}
+      <section className="relative flex min-h-[calc(100dvh-80px)] flex-col items-center justify-center px-5 py-16 text-center overflow-x-clip">
+        <div className="relative z-10 mx-auto flex w-full max-w-[820px] flex-col items-center">
           {/* Rotating Stat Pill */}
           <div className="plaque-card mb-7 inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-[13px] font-medium text-[#0b0b0b]">
             <span className="h-2 w-2 rounded-full bg-[#10b981] pulse-emerald" />
@@ -369,119 +376,103 @@ export default function LandingPage() {
 
           {/* Trust Pills */}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-[13.5px] text-[#0b0b0b]/80">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d9d9d9] bg-white/80 px-3.5 py-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d9d9d9] bg-black/[0.04] px-3.5 py-1">
               <Zap className="h-3.5 w-3.5 text-[#fe6b35]" />
-              No SDRs or complex setup needed
+              No SDRs or email infra needed
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d9d9d9] bg-white/80 px-3.5 py-1">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[#d9d9d9] bg-black/[0.04] px-3.5 py-1">
               <Gift className="h-3.5 w-3.5 text-[#00ac35]" />
-              30 free trial credits included
+              30 free trial credits
             </span>
           </div>
 
-          {/* Website URL Input + Find My Leads CTA */}
-          <form onSubmit={handleAnalyzeUrl} className="mt-8 w-full max-w-[600px]">
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:rounded-2xl sm:border sm:border-black/[0.08] sm:bg-white sm:p-2 sm:shadow-[0_4px_20px_rgba(0,0,0,0.06)] sm:focus-within:border-[#161616] transition">
-              <div className="flex flex-1 items-center gap-2.5 rounded-2xl border border-black/[0.08] bg-white px-4 py-3.5 sm:border-0 sm:bg-transparent sm:py-2">
-                <Globe className="h-4 w-4 shrink-0 text-[#808080]" />
+          {/* EXACT EXPLEE 480px SEARCH BAR WITH SYMMETRICAL LEFT & RIGHT CONVERGING FUNNEL CANVASES */}
+          <div className="relative mt-9 flex w-full max-w-[480px] flex-col md:flex-row md:items-center gap-2">
+            {/* Left & Right Flanking Converging Funnel Canvases */}
+            <HeroFunnelCanvas side="left" />
+            <HeroFunnelCanvas side="right" />
+
+            <form onSubmit={handleAnalyzeUrl} className="relative z-10 w-full">
+              <div className="relative flex w-full items-center gap-2 rounded-2xl border-[1.5px] border-[#161616]/85 bg-white pl-5 pr-5 md:pr-1.5 py-1.5 shadow-[0_3px_14px_rgba(0,0,0,0.06)] focus-within:border-[#161616] transition">
                 <input
                   ref={inputRef}
                   id="hero-website-input"
                   type="text"
+                  autoComplete="off"
                   value={websiteInput}
                   onChange={(e) => setWebsiteInput(e.target.value)}
-                  placeholder={placeholderText || 'Paste your website, e.g., stripe.com'}
-                  className="w-full bg-transparent text-[15px] text-[#0b0b0b] placeholder:text-[#808080] focus:outline-none"
+                  placeholder={placeholderText || 'Paste your website, e.g., aspiroliving.com'}
+                  className="h-[44px] w-full bg-transparent text-[15.5px] text-[#0b0b0b] placeholder:text-[#808080] focus:outline-none"
                 />
+
+                {/* Desktop compact 46x42px Launch Arrow Button (exact Explee style) */}
+                <button
+                  type="submit"
+                  aria-label="Launch"
+                  disabled={!websiteInput.trim()}
+                  className="hidden md:inline-flex h-[42px] w-[46px] shrink-0 items-center justify-center rounded-lg bg-[#161616] text-white transition-all duration-200 enabled:hover:scale-105 enabled:hover:bg-black disabled:bg-black/[0.05] disabled:text-[#0b0b0b]/35 cursor-pointer"
+                >
+                  <ArrowRight className="h-[18px] w-[18px]" strokeWidth={2.5} />
+                </button>
               </div>
+
+              {/* Mobile full-width Find my leads button */}
               <button
                 type="submit"
-                disabled={analyzing || !websiteInput.trim()}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#161616] px-5 py-3.5 sm:py-3 text-[14.5px] font-medium text-[#f8f8f8] hover:bg-black disabled:opacity-45 transition cursor-pointer shrink-0"
+                disabled={!websiteInput.trim()}
+                className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-xl bg-[#161616] py-3.5 text-[15px] font-medium text-white disabled:opacity-45 md:hidden cursor-pointer"
               >
-                {analyzing ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Analyzing…
-                  </>
-                ) : (
-                  <>
-                    Find My Leads
-                    <ArrowRight className="h-4 w-4" />
-                  </>
-                )}
+                Find My Leads <ArrowRight className="h-4 w-4" />
               </button>
-            </div>
-          </form>
+
+              {/* LIVE FLOATING AUTOCOMPLETE DROPDOWN (matches Explee aspiroliving.com preview) */}
+              {(lookupLoading || lookupResult) && (
+                <div className="plaque-card absolute left-0 right-0 top-full z-50 mt-2 overflow-hidden bg-white/95 backdrop-blur-md text-left">
+                  {lookupLoading && !lookupResult ? (
+                    <div className="flex items-center gap-2.5 px-5 py-3 text-sm text-[#808080]">
+                      <Loader2 className="h-4 w-4 animate-spin text-[#059669]" />
+                      Looking up {websiteInput.trim()}…
+                    </div>
+                  ) : (
+                    lookupResult && (
+                      <button
+                        type="button"
+                        onClick={() => launchExplore(lookupResult.domain)}
+                        className="flex w-full items-center gap-3 px-5 py-3 text-left hover:bg-black/[0.03] transition cursor-pointer"
+                      >
+                        <img
+                          src={lookupResult.favicon}
+                          alt=""
+                          className="h-5 w-5 shrink-0 rounded-[4px]"
+                          onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                        />
+                        <div className="min-w-0 flex-1 truncate text-[15px]">
+                          <span className="font-medium text-[#0b0b0b]">{lookupResult.company_name}</span>
+                          <span className="ml-2 text-[#808080]">{lookupResult.description}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs text-[#808080]/80">
+                          {lookupResult.domain}
+                        </span>
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
+            </form>
+          </div>
 
           <button
             type="button"
             onClick={() => setNoSiteOpen(true)}
-            className="mt-3.5 text-[13.5px] text-[#808080] underline decoration-black/20 underline-offset-4 hover:text-[#0b0b0b] transition cursor-pointer"
+            className="mt-4 text-[14px] text-[#808080] underline decoration-black/20 underline-offset-4 hover:text-[#0b0b0b] transition cursor-pointer"
           >
             I don&apos;t have a website
           </button>
 
-          <p className="mt-5 max-w-[600px] text-[15.5px] leading-relaxed text-[#808080]">
-            Our AI agents analyze your business, sharpen your ICP, discover real high-intent prospects,
-            score every lead 0–100, write personalized emails &amp; WhatsApp outreach, and book demos.
+          <p className="mt-5 max-w-[580px] text-[15.5px] leading-relaxed text-[#808080]">
+            Our AI agents research the market, sharpen your ICP, find high-intent prospects,
+            write personalized emails &amp; WhatsApp messages, and book demos.
           </p>
-
-          {/* LIVE WEBSITE ANALYSIS PREVIEW CARD */}
-          {analysisError && (
-            <div className="mt-6 w-full max-w-[680px] rounded-2xl border border-red-200 bg-red-50 p-4 text-left text-sm text-red-700">
-              {analysisError}
-            </div>
-          )}
-
-          {analysisResult && (
-            <div className="plaque-card mt-7 w-full max-w-[740px] p-6 text-left animate-fade-in">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.07] pb-4">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#059669]">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    Live Website Analysis Complete ({analysisResult.ai_provider})
-                  </div>
-                  <h3 className="mt-1 text-xl font-semibold text-[#0b0b0b]">{analysisResult.company_name}</h3>
-                  <p className="text-xs text-[#808080]">{analysisResult.url}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(user ? '/dashboard/ai-research' : `/auth?mode=register&website=${encodeURIComponent(analysisResult.url)}`)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#047857] transition cursor-pointer"
-                >
-                  Generate ICP &amp; Find Leads
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-
-              <p className="mt-4 text-sm leading-relaxed text-[#0b0b0b]/85">{analysisResult.summary}</p>
-
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <div className="chip-tile p-3.5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-[#808080]">Products &amp; Services</div>
-                  <ul className="mt-2 space-y-1 text-sm">
-                    {(analysisResult.products_services || []).slice(0, 4).map((p: string, i: number) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#059669]" />
-                        <span>{p}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-                <div className="chip-tile p-3.5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-[#808080]">Target Keywords</div>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {(analysisResult.keywords || []).slice(0, 8).map((k: string, i: number) => (
-                      <span key={i} className="rounded-md bg-white px-2.5 py-1 text-xs font-medium border border-black/[0.06]">
-                        {k}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </section>
 

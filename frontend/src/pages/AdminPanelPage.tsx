@@ -3,21 +3,25 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowLeft,
+  CheckCircle2,
   Coins,
   DollarSign,
+  ExternalLink,
+  KeyRound,
   Rocket,
   Save,
   Settings,
   Shield,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { VeloraLogo } from '../components/BrandVisuals';
 import { apiRequest } from '../lib/api';
 
-type AdminTab = 'overview' | 'users' | 'plans' | 'api_usage' | 'campaigns' | 'settings';
+type AdminTab = 'overview' | 'api_keys' | 'users' | 'plans' | 'api_usage' | 'campaigns' | 'settings';
 
 export default function AdminPanelPage() {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>('api_keys');
   const [overview, setOverview] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [plans, setPlans] = useState<any[]>([]);
@@ -26,15 +30,17 @@ export default function AdminPanelPage() {
   const [revenue, setRevenue] = useState<any>(null);
   const [settingsList, setSettingsList] = useState<any[]>([]);
   const [settingsEdits, setSettingsEdits] = useState<Record<string, string>>({});
+  const [apiKeysList, setApiKeysList] = useState<any[]>([]);
+  const [apiKeyDrafts, setApiKeyDrafts] = useState<Record<string, string>>({});
   const [toast, setToast] = useState('');
 
   const notify = (msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
+    setTimeout(() => setToast(''), 3500);
   };
 
   const loadAll = async () => {
-    const [ov, u, p, logs, camp, rev, sett] = await Promise.all([
+    const [ov, u, p, logs, camp, rev, sett, keysRes] = await Promise.all([
       apiRequest('/api/admin/overview'),
       apiRequest<any[]>('/api/admin/users'),
       apiRequest<any[]>('/api/admin/plans'),
@@ -42,6 +48,7 @@ export default function AdminPanelPage() {
       apiRequest<any[]>('/api/admin/campaigns'),
       apiRequest('/api/admin/revenue'),
       apiRequest<any[]>('/api/admin/settings'),
+      apiRequest<{ keys: any[] }>('/api/admin/api-keys'),
     ]);
     setOverview(ov);
     setUsers(u);
@@ -50,6 +57,7 @@ export default function AdminPanelPage() {
     setCampaigns(camp);
     setRevenue(rev);
     setSettingsList(sett);
+    setApiKeysList(keysRes.keys || []);
     const map: Record<string, string> = {};
     sett.forEach((s: any) => { map[s.key] = s.value; });
     setSettingsEdits(map);
@@ -58,6 +66,34 @@ export default function AdminPanelPage() {
   useEffect(() => {
     loadAll().catch(() => {});
   }, []);
+
+  const handleSaveApiKeys = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const toSend: Record<string, string> = {};
+    Object.entries(apiKeyDrafts).forEach(([k, v]) => {
+      if (v && v.trim()) toSend[k] = v.trim();
+    });
+    if (Object.keys(toSend).length === 0) {
+      notify('Enter at least one API key before saving.');
+      return;
+    }
+    const res = await apiRequest('/api/admin/api-keys', {
+      method: 'PUT',
+      body: JSON.stringify({ keys: toSend }),
+    });
+    setApiKeyDrafts({});
+    notify(res.message || 'API keys saved and activated!');
+    loadAll();
+  };
+
+  const handleClearApiKey = async (keyName: string) => {
+    await apiRequest('/api/admin/api-keys', {
+      method: 'PUT',
+      body: JSON.stringify({ keys: { [keyName]: '__CLEAR__' } }),
+    });
+    notify(`Cleared ${keyName}`);
+    loadAll();
+  };
 
   const handleAdjustCredits = async (userId: number, delta: number) => {
     await apiRequest(`/api/admin/users/${userId}`, {
@@ -138,6 +174,7 @@ export default function AdminPanelPage() {
         {/* Tabs */}
         <div className="flex flex-wrap gap-2">
           {[
+            { id: 'api_keys', label: 'API Keys (Live)', icon: KeyRound },
             { id: 'overview', label: 'Revenue & Overview', icon: DollarSign },
             { id: 'users', label: 'Users, Plans & Credits', icon: Users },
             { id: 'plans', label: 'Configure Pricing', icon: Coins },
@@ -158,6 +195,84 @@ export default function AdminPanelPage() {
             </button>
           ))}
         </div>
+
+        {/* API KEYS LIVE MANAGER */}
+        {tab === 'api_keys' && (
+          <form onSubmit={handleSaveApiKeys} className="space-y-5">
+            <div className="plaque-card p-6 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold">Manage API Keys Directly (No Cloud Console Needed)</h2>
+                <p className="text-xs text-[#808080] mt-0.5">
+                  Paste your keys below and click Save — Groq AI, Google Places, Resend, WhatsApp, and Stripe/Razorpay activate immediately.
+                </p>
+              </div>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#047857] cursor-pointer"
+              >
+                <Save className="h-4 w-4" /> Save &amp; Activate Keys
+              </button>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {apiKeysList.map((item) => (
+                <div key={item.key} className="plaque-card p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-[10px] uppercase text-[#808080]">{item.category}</span>
+                      <div className="text-sm font-semibold">{item.label}</div>
+                      <code className="text-[11px] font-mono text-[#808080]">{item.key}</code>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {item.configured ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#059669]/12 px-2.5 py-0.5 text-[11px] font-semibold text-[#047857]">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Active
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800">
+                          Not Set
+                        </span>
+                      )}
+                      {item.docs_url && (
+                        <a
+                          href={item.docs_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Get API key"
+                          className="rounded-lg p-1 text-[#808080] hover:bg-black/[0.05] hover:text-[#0b0b0b]"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {item.configured && (
+                    <div className="flex items-center justify-between rounded-lg bg-[#f6f5f3] px-3 py-1.5 text-xs">
+                      <span className="font-mono text-[#0b0b0b]/75">Saved: {item.masked_value}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleClearApiKey(item.key)}
+                        className="inline-flex items-center gap-1 text-red-600 hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" /> Clear
+                      </button>
+                    </div>
+                  )}
+
+                  <input
+                    type={item.secret ? 'password' : 'text'}
+                    autoComplete="off"
+                    value={apiKeyDrafts[item.key] || ''}
+                    onChange={(e) => setApiKeyDrafts({ ...apiKeyDrafts, [item.key]: e.target.value })}
+                    placeholder={item.configured ? 'Paste new key to replace…' : item.placeholder}
+                    className="w-full rounded-xl border border-black/10 bg-[#f8f8f8] px-3.5 py-2 text-sm focus:border-[#161616] focus:bg-white focus:outline-none"
+                  />
+                </div>
+              ))}
+            </div>
+          </form>
+        )}
 
         {/* OVERVIEW & REVENUE */}
         {tab === 'overview' && overview && (

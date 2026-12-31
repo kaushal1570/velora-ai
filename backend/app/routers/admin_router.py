@@ -261,3 +261,102 @@ def admin_update_settings(
             db.add(SystemSetting(key=key, value=str(value), description="Custom system setting"))
     db.commit()
     return {"updated": len(payload.settings)}
+
+
+MANAGED_API_KEYS = [
+    {"key": "GROQ_API_KEY", "label": "Groq AI API Key", "category": "AI Engine", "placeholder": "gsk_...", "docs_url": "https://console.groq.com/keys", "secret": True},
+    {"key": "GROQ_MODEL", "label": "Groq Model Name", "category": "AI Engine", "placeholder": "llama-3.3-70b-versatile", "docs_url": "https://console.groq.com/docs/models", "secret": False},
+    {"key": "GOOGLE_PLACES_API_KEY", "label": "Google Places API Key", "category": "Lead Discovery", "placeholder": "AIza...", "docs_url": "https://console.cloud.google.com/apis/library/places-backend.googleapis.com", "secret": True},
+    {"key": "HUNTER_API_KEY", "label": "Hunter.io API Key", "category": "Enrichment & Email Verification", "placeholder": "hunter_...", "docs_url": "https://hunter.io/api", "secret": True},
+    {"key": "APOLLO_API_KEY", "label": "Apollo.io API Key", "category": "Enrichment", "placeholder": "apollo_...", "docs_url": "https://app.apollo.io/#/settings/integrations/api", "secret": True},
+    {"key": "ABSTRACT_EMAIL_API_KEY", "label": "Abstract Email Verification Key", "category": "Enrichment & Email Verification", "placeholder": "abstract_...", "docs_url": "https://www.abstractapi.com/api/email-verification-validation-api", "secret": True},
+    {"key": "RESEND_API_KEY", "label": "Resend Email API Key", "category": "Email Outreach", "placeholder": "re_...", "docs_url": "https://resend.com/api-keys", "secret": True},
+    {"key": "SENDGRID_API_KEY", "label": "SendGrid API Key", "category": "Email Outreach", "placeholder": "SG....", "docs_url": "https://app.sendgrid.com/settings/api_keys", "secret": True},
+    {"key": "EMAIL_FROM_ADDRESS", "label": "Sender From Email", "category": "Email Outreach", "placeholder": "outreach@yourdomain.com", "docs_url": "", "secret": False},
+    {"key": "EMAIL_FROM_NAME", "label": "Sender From Name", "category": "Email Outreach", "placeholder": "Velora AI Outreach", "docs_url": "", "secret": False},
+    {"key": "WHATSAPP_ACCESS_TOKEN", "label": "Meta WhatsApp Access Token", "category": "WhatsApp Cloud API", "placeholder": "EAAG...", "docs_url": "https://developers.facebook.com/apps", "secret": True},
+    {"key": "WHATSAPP_PHONE_NUMBER_ID", "label": "WhatsApp Phone Number ID", "category": "WhatsApp Cloud API", "placeholder": "123456789012345", "docs_url": "https://developers.facebook.com/apps", "secret": False},
+    {"key": "STRIPE_SECRET_KEY", "label": "Stripe Secret Key", "category": "Payments", "placeholder": "sk_live_... or sk_test_...", "docs_url": "https://dashboard.stripe.com/apikeys", "secret": True},
+    {"key": "RAZORPAY_KEY_ID", "label": "Razorpay Key ID", "category": "Payments", "placeholder": "rzp_live_... or rzp_test_...", "docs_url": "https://dashboard.razorpay.com/app/keys", "secret": False},
+    {"key": "RAZORPAY_KEY_SECRET", "label": "Razorpay Key Secret", "category": "Payments", "placeholder": "Razorpay secret", "docs_url": "https://dashboard.razorpay.com/app/keys", "secret": True},
+]
+
+MANAGED_KEY_SET = {item["key"] for item in MANAGED_API_KEYS}
+
+
+def _mask_secret(val: str, is_secret: bool) -> str:
+    if not val:
+        return ""
+    if not is_secret:
+        return val
+    if len(val) <= 8:
+        return "••••••••"
+    return f"{val[:4]}••••••••{val[-4:]}"
+
+
+def load_api_keys_from_db(db: Session) -> None:
+    """Apply saved Admin API keys from PostgreSQL/SQLite into live runtime settings."""
+    from app.config import settings as runtime_settings
+
+    rows = db.query(SystemSetting).filter(SystemSetting.key.like("api_key:%")).all()
+    for r in rows:
+        name = r.key.removeprefix("api_key:")
+        if name in MANAGED_KEY_SET and hasattr(runtime_settings, name):
+            setattr(runtime_settings, name, r.value)
+
+
+class AdminAPIKeysUpdateRequest(BaseModel):
+    keys: Dict[str, str]
+
+
+@router.get("/api-keys")
+def admin_get_api_keys(_admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from app.config import settings as runtime_settings
+
+    load_api_keys_from_db(db)
+    result = []
+    for item in MANAGED_API_KEYS:
+        val = str(getattr(runtime_settings, item["key"], "") or "").strip()
+        result.append(
+            {
+                **item,
+                "configured": bool(val),
+                "masked_value": _mask_secret(val, item["secret"]),
+            }
+        )
+    return {"keys": result}
+
+
+@router.put("/api-keys")
+def admin_update_api_keys(
+    payload: AdminAPIKeysUpdateRequest,
+    _admin: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    from app.config import settings as runtime_settings
+
+    updated = 0
+    for key_name, raw_val in payload.keys.items():
+        if key_name not in MANAGED_KEY_SET:
+            continue
+        val = (raw_val or "").strip()
+        db_key = f"api_key:{key_name}"
+        row = db.query(SystemSetting).filter(SystemSetting.key == db_key).first()
+
+        if val == "__CLEAR__":
+            if row:
+                db.delete(row)
+            if hasattr(runtime_settings, key_name):
+                setattr(runtime_settings, key_name, "")
+            updated += 1
+        elif val:
+            if row:
+                row.value = val
+            else:
+                db.add(SystemSetting(key=db_key, value=val, description=f"Admin-managed API key: {key_name}"))
+            if hasattr(runtime_settings, key_name):
+                setattr(runtime_settings, key_name, val)
+            updated += 1
+
+    db.commit()
+    return {"updated": updated, "message": "API keys saved and activated live immediately!"}

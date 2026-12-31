@@ -14,6 +14,7 @@ async def lifespan(_app: FastAPI):
     db = SessionLocal()
     try:
         seed_defaults(db)
+        admin_router.load_api_keys_from_db(db)
     finally:
         db.close()
     yield

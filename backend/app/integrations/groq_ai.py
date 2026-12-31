@@ -26,8 +26,9 @@ def _call_groq(
         "Authorization": f"Bearer {settings.GROQ_API_KEY.strip()}",
         "Content-Type": "application/json",
     }
+    model_name = (settings.GROQ_MODEL or "llama-3.3-70b-versatile").strip()
     payload: Dict[str, Any] = {
-        "model": settings.GROQ_MODEL,
+        "model": model_name,
         "messages": messages,
         "temperature": temperature,
         "max_tokens": max_tokens,
@@ -38,6 +39,10 @@ def _call_groq(
     try:
         with httpx.Client(timeout=30.0) as client:
             resp = client.post(GROQ_API_URL, headers=headers, json=payload)
+            if resp.status_code != 200 and json_mode:
+                # Retry without strict json_object mode in case model rejects it
+                payload.pop("response_format", None)
+                resp = client.post(GROQ_API_URL, headers=headers, json=payload)
             if resp.status_code != 200:
                 return {"ok": False, "error": f"Groq API error {resp.status_code}: {resp.text[:300]}"}
             data = resp.json()
@@ -48,10 +53,14 @@ def _call_groq(
 
 
 def _safe_json_loads(text: str) -> Optional[Dict[str, Any]]:
+    cleaned = (text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
-        return json.loads(text)
+        return json.loads(cleaned)
     except Exception:
-        m = re.search(r"\{.*\}", text, re.S)
+        m = re.search(r"\{.*\}", cleaned, re.S)
         if m:
             try:
                 return json.loads(m.group(0))
@@ -66,15 +75,15 @@ def analyze_website_with_ai(url: str, scraped: Dict[str, Any]) -> Dict[str, Any]
     company_name = scraped.get("og_site_name") or (scraped.get("title", "").split("|")[0].split("-")[0].strip()) or domain
 
     if is_groq_configured():
-        prompt = f"""Analyze this business website and return strictly valid JSON with keys:
+        prompt = f"""Analyze this business website carefully and return strictly valid JSON with keys:
 - company_name (string)
-- summary (2-3 sentence executive summary of the business)
-- products_services (array of 3-6 specific products or services)
-- target_market (object with keys: primary_segments (array), geography (string), company_size (string), buyer_personas (array))
-- competitors (array of 3-5 likely competitor names or domains)
+- summary (2-3 sentence executive summary accurately describing what this exact business does and where it operates)
+- products_services (array of 3-6 specific products or services offered on the site)
+- target_market (object with keys: primary_segments (array), geography (string - exact city/region/country mentioned on site), company_size (string), buyer_personas (array))
+- competitors (array of 3-5 likely real competitor names or domains in the SAME niche and geography)
 - positioning (string describing market positioning)
-- value_proposition (string describing core ROI/value prop)
-- keywords (array of 6-10 B2B search keywords to find their ideal customers)
+- value_proposition (string describing core value prop)
+- keywords (array of 6-10 specific search keywords relevant to their exact business & local partners)
 
 Website URL: {url}
 Title: {scraped.get('title', '')}
@@ -84,7 +93,7 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
 """
         res = _call_groq(
             [
-                {"role": "system", "content": "You are a senior B2B SaaS growth strategist and market researcher. Output valid JSON only."},
+                {"role": "system", "content": "You are a senior B2B growth strategist and market researcher. Output valid JSON only. Never guess software/SaaS if the site is local hospitality, education, healthcare, or retail."},
                 {"role": "user", "content": prompt},
             ],
             json_mode=True,
@@ -96,11 +105,21 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
                 parsed["groq_configured"] = True
                 return parsed
 
-    # Deterministic extraction from real scraped HTML when GROQ_API_KEY is not configured
+    # Deterministic context-aware extraction from real scraped HTML when GROQ_API_KEY is not configured
     headings = scraped.get("headings") or []
     meta_desc = scraped.get("meta_description") or ""
+    full_text = f"{scraped.get('title', '')} {meta_desc} {' '.join(headings[:6])} {scraped.get('text_excerpt', '')[:800]}"
+    lower_text = full_text.lower()
+
+    # Detect geography from text
+    detected_geo = "Global"
+    for loc_name in ["Delhi NCR", "Karol Bagh, Delhi", "New Delhi", "Delhi", "Noida", "Gurugram", "Bengaluru", "Mumbai", "Hyderabad", "Pune", "India", "London", "United Kingdom", "New York", "United States"]:
+        if loc_name.lower() in lower_text:
+            detected_geo = loc_name
+            break
+
     words = re.findall(r"\b[a-zA-Z]{4,}\b", f"{scraped.get('title', '')} {meta_desc} {' '.join(headings[:6])}")
-    stop = {"with", "that", "this", "from", "your", "their", "have", "will", "more", "about", "home", "page", "free", "best"}
+    stop = {"with", "that", "this", "from", "your", "their", "have", "will", "more", "about", "home", "page", "free", "best", "near", "around", "built", "away", "plus", "step"}
     keywords = []
     for w in words:
         lw = w.lower()
@@ -120,17 +139,17 @@ Text Excerpt: {scraped.get('text_excerpt', '')[:2500]}
         "summary": summary,
         "products_services": headings[:5] if headings else [f"Core offering on {domain}"],
         "target_market": {
-            "primary_segments": ["B2B Companies", "Mid-Market & SMB Teams"],
-            "geography": "Global",
+            "primary_segments": keywords[:3] or ["Local Partners", "Institutional Buyers"],
+            "geography": detected_geo,
             "company_size": "10-250 employees",
-            "buyer_personas": ["Founder / CEO", "Head of Growth", "VP of Sales"],
+            "buyer_personas": ["Founder / Director", "Operations Manager", "Partnerships Head"],
         },
         "competitors": [],
-        "positioning": f"Extracted from live page signals on {domain}. Add GROQ_API_KEY in .env for full LLM competitor & positioning intelligence.",
+        "positioning": f"Extracted from live page signals on {domain}.",
         "value_proposition": meta_desc or (headings[0] if headings else f"Solutions provided by {company_name}"),
         "keywords": keywords or [domain.split(".")[0]],
         "ai_provider": "html_extractor",
-        "groq_configured": False,
+        "groq_configured": is_groq_configured(),
     }
 
 
@@ -141,11 +160,11 @@ def generate_icp_with_ai(
     geography_hint: str = "",
 ) -> Dict[str, Any]:
     if is_groq_configured():
-        prompt = f"""Generate a detailed B2B Ideal Customer Profile (ICP) in strictly valid JSON with keys:
+        prompt = f"""Generate a highly specific B2B Ideal Customer Profile (ICP) and B2B referral/partner segments in strictly valid JSON with keys:
 - title (string, concise ICP name)
-- industries (array of 4-6 target industries)
-- business_categories (array of 4-6 Google Places / directory search categories)
-- locations (array of 3-5 target regions or cities)
+- industries (array of 4-6 target industries or partner verticals)
+- business_categories (array of 4-6 specific Google Places / directory search categories, e.g. for a Girls PG near UPSC coaching use "UPSC Coaching Institute", "Test Prep Center", "Education Consultant", "Training Institute"; for a school admission portal use "CBSE School", "Preschool", "Education Consultant", "Coaching Center")
+- locations (array of 3-5 exact target cities or regions matching the business)
 - company_sizes (array of 2-3 headcount bands e.g. "11-50", "51-200")
 - decision_makers (array of 4-6 job titles)
 - pain_points (array of 4-5 specific buyer pain points)
@@ -160,7 +179,7 @@ Geography Hint: {geography_hint}
 """
         res = _call_groq(
             [
-                {"role": "system", "content": "You are an expert B2B outbound strategist. Output valid JSON only."},
+                {"role": "system", "content": "You are an expert B2B outbound strategist. Output valid JSON only. Tailor every category and location strictly to the business summary provided."},
                 {"role": "user", "content": prompt},
             ],
             json_mode=True,
@@ -171,30 +190,72 @@ Geography Hint: {geography_hint}
                 parsed["ai_provider"] = "groq"
                 return parsed
 
-    locs = [x.strip() for x in geography_hint.split(",") if x.strip()] if geography_hint else ["United States", "United Kingdom", "India"]
+    # Context-aware fallback based on actual scraped business summary (never blindly returning Software Company)
+    lower = f"{business_summary} {' '.join(products_services)} {target_hint}".lower()
+    locs = [x.strip() for x in geography_hint.split(",") if x.strip()] if geography_hint and geography_hint.lower() != "global" else ["Delhi", "India"]
+
+    if any(k in lower for k in ("pg", "hostel", "coliving", "co-living", "upsc", "aspirant", "accommodation", "girls")):
+        return {
+            "title": "Education & Coaching Partners (Student Housing)",
+            "industries": ["UPSC & Exam Prep Coaching", "Test Prep Centers", "Educational Consultants", "Training Institutes"],
+            "business_categories": ["Coaching Institute", "Test Prep Center", "Educational Consultant", "Training Institute", "College"],
+            "locations": locs,
+            "company_sizes": ["10-50 employees", "51-200 employees"],
+            "decision_makers": ["Institute Director", "Student Welfare Head", "Center Manager", "Counseling Lead"],
+            "pain_points": [
+                "Outstation students struggle to find safe, verified accommodation near coaching centers",
+                "Parents demand biometric security and nutritious meals before enrolling students",
+            ],
+            "buying_signals": [
+                "New exam batch intakes starting soon",
+                "High volume of outstation student enrollments",
+            ],
+            "keywords": ["upsc coaching", "ias institute", "test prep", "student counseling"],
+            "messaging_angles": ["Preferred verified girls' PG partner within walking distance of classes"],
+            "ai_provider": "context_extractor",
+        }
+
+    if any(k in lower for k in ("school", "nursery", "cbse", "admission", "preschool", "kindergarten")):
+        return {
+            "title": "Schools, Preschools & Admission Partners",
+            "industries": ["K-12 Private Schools", "Preschools & Playgroups", "Education Consultants", "Parenting Communities"],
+            "business_categories": ["CBSE School", "Preschool", "Playgroup", "Education Consultant", "Coaching Center"],
+            "locations": locs,
+            "company_sizes": ["20-100 employees", "100-500 employees"],
+            "decision_makers": ["Admissions Head", "School Principal", "Marketing Director", "Trust Secretary"],
+            "pain_points": [
+                "High parent acquisition cost during nursery & K-12 admission season",
+                "Low visibility among parents actively comparing schools in Delhi NCR",
+            ],
+            "buying_signals": [
+                "Open admissions for upcoming academic session",
+                "Launching new branch or campus facilities",
+            ],
+            "keywords": ["cbse school", "nursery admission", "preschool", "playgroup"],
+            "messaging_angles": ["Connect directly with high-intent parents shortlisting schools"],
+            "ai_provider": "context_extractor",
+        }
+
     return {
         "title": f"Primary B2B ICP ({target_hint[:40] if target_hint else 'Core Buyers'})",
-        "industries": ["Software & SaaS", "Digital Agencies", "Professional Services", "E-commerce"],
-        "business_categories": ["Software Company", "Marketing Agency", "Business Consultant", "IT Services"],
+        "industries": ["Local B2B Partners", "Service Providers", "Regional Agencies", "Enterprise Buyers"],
+        "business_categories": products_services[:4] if products_services else ["Business Services", "Consulting", "Agency"],
         "locations": locs,
         "company_sizes": ["11-50 employees", "51-200 employees"],
-        "decision_makers": ["Founder / CEO", "VP of Sales", "Head of Marketing", "Operations Director"],
+        "decision_makers": ["Founder / CEO", "Director", "Head of Partnerships", "Operations Manager"],
         "pain_points": [
-            "Inconsistent outbound pipeline and high cost per qualified meeting",
-            "Manual prospect research consuming team hours",
-            "Low reply rates from generic cold outreach templates",
+            "Inconsistent lead pipeline and high acquisition cost",
+            "Manual outreach consuming team bandwidth",
         ],
         "buying_signals": [
-            "Hiring sales or growth roles",
-            "Recently launched new product or service line",
-            "Active paid ads or content marketing presence",
+            "Expanding local operations or hiring",
+            "Active marketing and customer acquisition",
         ],
-        "keywords": products_services[:5] if products_services else ["b2b", "growth", "agency", "software"],
+        "keywords": products_services[:5] if products_services else ["b2b", "partners", "growth"],
         "messaging_angles": [
-            "Reduce customer acquisition cost with targeted automation",
-            "Book qualified demos faster without expanding headcount",
+            "Drive predictable qualified leads with targeted outreach",
         ],
-        "ai_provider": "structured_fallback",
+        "ai_provider": "context_extractor",
     }
 
 
